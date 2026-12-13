@@ -98,6 +98,8 @@ minimum_rotation_radius = 500.0
 
 ## Logs and status
 
+Startup waits up to 5 seconds for all contacts and buttons to be released. systemd retries failed starts, allowing 5 starts per 60 seconds. If you hit the limit, release the pad, wait 60 seconds and restart the affected service.
+
 For system mode, use:
 
 ```sh

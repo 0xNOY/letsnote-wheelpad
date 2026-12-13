@@ -1,5 +1,6 @@
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use nix::poll::{poll, PollFd, PollFlags};
@@ -82,6 +83,10 @@ fn run(args: Args) -> Result<()> {
     // the check-then-sleep lost-wakeup race.
     let mut shutdown = ShutdownSignal::new()?;
 
+    let mut resume = ResumeMonitor::new().map_err(|source| Error::Runtime {
+        source: LoopExit::ClockReadFailed { source },
+    })?;
+
     // 1. Open the physical touchpad.
     let device_path = match args.device.or_else(|| config.device.clone()) {
         Some(p) => p,
@@ -117,6 +122,7 @@ fn run(args: Args) -> Result<()> {
     //    that window, release the grab and retry. The kernel does not
     //    replay an exclusively delivered touch-down to existing clients,
     //    so that narrow ownership-transition race remains documented.
+    let deadline = Instant::now() + Duration::from_secs(5);
     let mut startup = StartupCoordinator::default();
     let mut ungrabbed = input;
     // Discard only events already queued while the physical lifecycle
@@ -135,10 +141,12 @@ fn run(args: Args) -> Result<()> {
                 });
             }
         }
+        startup_poll_ms(deadline, Instant::now()).map_err(|source| Error::Runtime { source })?;
         match startup.inspect_ungrabbed(&ungrabbed.snapshot()) {
             UngrabbedStartupAction::WaitForQuiescence => {
                 info!("waiting for touchpad contacts and buttons to be released");
-                match wait_for_startup_change(&mut ungrabbed, &mut shutdown) {
+                match wait_for_startup_change(&mut ungrabbed, &mut shutdown, deadline, &mut resume)
+                {
                     Ok(StartupWake::InputChanged) => continue,
                     Ok(StartupWake::RequestedShutdown) => return Ok(()),
                     Err(source) => return Err(Error::Runtime { source }),
@@ -187,6 +195,7 @@ fn run(args: Args) -> Result<()> {
 
     // 7. Notify systemd only after the grab has been rechecked and all
     //    proxy state is initialized.
+    resume.check().map_err(|source| Error::Runtime { source })?;
     startup.mark_processor_initialized();
     debug_assert!(startup.may_notify_ready());
     if let Err(e) = sd_notify_ready() {
@@ -201,6 +210,7 @@ fn run(args: Args) -> Result<()> {
         &mut processor,
         &mut shutdown,
         &config,
+        resume,
     );
     info!(reason = %exit, "input loop stopped");
     if exit.is_success() {
@@ -216,9 +226,36 @@ enum StartupWake {
     RequestedShutdown,
 }
 
+// Share one deadline across input events, interrupted polls and grab retries.
+fn startup_poll_ms(deadline: Instant, now: Instant) -> std::result::Result<i32, LoopExit> {
+    if now >= deadline {
+        return Err(LoopExit::StartupTimeout);
+    }
+    Ok((deadline - now).as_millis().clamp(1, 1000) as i32)
+}
+
+#[test]
+fn startup_activity_does_not_extend_deadline() {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert_eq!(
+        startup_poll_ms(deadline, deadline - Duration::from_secs(3)).unwrap(),
+        1000
+    );
+    assert_eq!(
+        startup_poll_ms(deadline, deadline - Duration::from_micros(1)).unwrap(),
+        1
+    );
+    assert!(matches!(
+        startup_poll_ms(deadline, deadline),
+        Err(LoopExit::StartupTimeout)
+    ));
+}
+
 fn wait_for_startup_change(
     input: &mut InputDevice,
     shutdown: &mut ShutdownSignal,
+    deadline: Instant,
+    resume: &mut ResumeMonitor,
 ) -> std::result::Result<StartupWake, LoopExit> {
     let raw_fd = input.device.as_raw_fd();
     loop {
@@ -231,7 +268,9 @@ fn wait_for_startup_change(
                 PollFd::new(&borrowed, PollFlags::POLLIN),
                 PollFd::new(&signal_fd, PollFlags::POLLIN),
             ];
-            match poll(&mut fds, -1) {
+            let result = poll(&mut fds, startup_poll_ms(deadline, Instant::now())?);
+            resume.check()?;
+            match result {
                 Ok(_) => {}
                 Err(nix::errno::Errno::EINTR) => continue,
                 Err(source) => return Err(LoopExit::PollFailed { source }),
@@ -282,13 +321,10 @@ fn run_event_loop(
     processor: &mut FrameProcessor,
     shutdown: &mut ShutdownSignal,
     config: &Config,
+    mut resume: ResumeMonitor,
 ) -> LoopExit {
     let raw_fd = input.device.as_raw_fd();
     let mut routed_events = Vec::new();
-    let mut resume = match ResumeMonitor::new() {
-        Ok(monitor) => monitor,
-        Err(source) => return LoopExit::ClockReadFailed { source },
-    };
     loop {
         let (input_revents, signal_revents) = {
             // SAFETY: raw_fd is owned by `input.device` which outlives
@@ -302,10 +338,8 @@ fn run_event_loop(
             let result = poll(&mut fds, 1_000);
             // Check before consuming queued input or synthesizing a frame:
             // both physical and virtual contact states may predate suspend.
-            match resume.resumed() {
-                Ok(true) => return LoopExit::Resumed,
-                Ok(false) => {}
-                Err(source) => return LoopExit::ClockReadFailed { source },
+            if let Err(exit) = resume.check() {
+                return exit;
             }
             match result {
                 Ok(0) => {

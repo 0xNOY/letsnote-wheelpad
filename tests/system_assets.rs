@@ -204,8 +204,19 @@ fn system_service_allows_only_the_instance_and_uinput() {
     assert!(contents
         .lines()
         .any(|line| line == "DeviceAllow=/dev/uinput rw"));
-    assert_eq!(timeout_start_directives, ["TimeoutStartSec=infinity"]);
-    assert!(!contents.lines().any(|line| line == "TimeoutStartSec=10s"));
+    assert_eq!(timeout_start_directives, ["TimeoutStartSec=8s"]);
+    for unit in [
+        &contents,
+        &repository_file("packaging/systemd/letsnote-wheelpad.service"),
+    ] {
+        for directive in [
+            "TimeoutStartSec=8s",
+            "StartLimitIntervalSec=60s",
+            "StartLimitBurst=5",
+        ] {
+            assert!(unit.lines().any(|line| line == directive));
+        }
+    }
     assert!(contents.lines().any(|line| line == "Type=notify"));
     assert!(contents.lines().any(|line| line == "Restart=on-failure"));
     assert!(!contents.contains("DeviceAllow=/dev/input/*"));

@@ -1,13 +1,16 @@
 [Unit]
 Description=Let's Note WheelPad (circular touchpad scroll)
-Documentation=https://github.com/Nerahikada/letsnote-wheelpad
+Documentation=https://github.com/0xNOY/letsnote-wheelpad
 After=graphical-session.target
 PartOf=graphical-session.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
 ConditionPathExists=!/etc/letsnote-wheelpad/system-service-enabled
 ConditionPathExists=!/run/letsnote-wheelpad/migration-block-user-service
 
 [Service]
 Type=notify
+TimeoutStartSec=8s
 ExecStart=/usr/bin/letsnote-wheelpad
 Restart=on-failure
 RestartSec=2s
