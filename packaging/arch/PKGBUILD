@@ -1,6 +1,6 @@
 # Maintainer: ねらひかだ <hkshirorom@yahoo.co.jp>
 pkgname=letsnote-wheelpad
-pkgver=0.2.3
+pkgver=0.2.4
 pkgrel=1
 pkgdesc="Userland daemon: Panasonic Let's Note WheelPad circular touchpad scroll on Linux (legacy user mode only)"
 arch=('x86_64')
@@ -11,7 +11,7 @@ depends=('systemd' 'udev')
 makedepends=('cargo' 'rust')
 install="${pkgname}.install"
 source=("$pkgname-$pkgver.tar.gz::https://github.com/0xNOY/letsnote-wheelpad/archive/v$pkgver.tar.gz")
-sha256sums=('7ad47a70d144510f812c23a8fce5a2fbe41dfafd2f08bdc9ae41d05564dac9ba')
+sha256sums=('7b7aceff76ea84e4b5076de108499ccfb7d7abb813a28e38def8ac89d22b10ba')
 
 build() {
     cd "$srcdir/$pkgname-$pkgver"
