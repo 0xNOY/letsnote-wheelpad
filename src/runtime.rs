@@ -29,6 +29,16 @@ impl ResumeMonitor {
         Ok(self.observe(Self::offset_ns()?))
     }
 
+    pub fn check(&mut self) -> std::result::Result<(), LoopExit> {
+        if self
+            .resumed()
+            .map_err(|source| LoopExit::ClockReadFailed { source })?
+        {
+            return Err(LoopExit::Resumed);
+        }
+        Ok(())
+    }
+
     fn offset_ns() -> nix::Result<i128> {
         use nix::time::{clock_gettime, ClockId};
         let monotonic = clock_gettime(ClockId::CLOCK_MONOTONIC)?;
@@ -256,6 +266,9 @@ pub enum LoopExit {
     #[error("shutdown requested")]
     RequestedShutdown,
 
+    #[error("touchpad still active after 5 seconds")]
+    StartupTimeout,
+
     #[error("system resumed; reinitializing input devices")]
     Resumed,
 
@@ -330,6 +343,19 @@ mod tests {
         assert!(monitor.observe(65_000_000_000));
         assert!(!monitor.observe(65_000_000_000));
         assert!(monitor.observe(66_000_000_000));
+    }
+
+    #[test]
+    fn short_suspends_accumulate_and_each_resume_is_reported_once() {
+        let mut monitor = ResumeMonitor {
+            suspend_offset_ns: 0,
+        };
+        for base in [0, 100_000_000, 200_000_000] {
+            assert!(!monitor.observe(base + 60_000_000));
+            assert!(monitor.observe(base + 100_000_000));
+            assert!(!monitor.observe(base + 100_000_000));
+        }
+        assert!(!LoopExit::StartupTimeout.is_success());
     }
 
     #[test]

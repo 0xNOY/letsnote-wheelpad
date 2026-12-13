@@ -1,11 +1,11 @@
 [package]
 name = "letsnote-wheelpad"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 rust-version = "1.85"
 description = "Userland daemon that ports Panasonic Let's Note WheelPad (circular touchpad scroll) to Linux"
 license = "MIT"
-repository = "https://github.com/Nerahikada/letsnote-wheelpad"
+repository = "https://github.com/0xNOY/letsnote-wheelpad"
 readme = "README.md"
 keywords = ["touchpad", "uinput", "letsnote", "wheelpad", "scroll"]
 categories = ["hardware-support", "command-line-utilities"]
